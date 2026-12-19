@@ -35,6 +35,10 @@ self-assessment to the manager) → **Final** (after the appraisal talk).
 
 ## What changed
 
+**3.1.1, December 2026**
+- Team members can be deleted (Team > Edit > Delete), unless they have appraisals; those are turned off instead so their history stays.
+- A form can no longer be saved twice by double-clicking, and the database refuses two team members on one sign-in account.
+
 **3.1, December 2026**
 - The self-assessment is now 1 to 5 ratings and written answers. Employees no longer enter KPI numbers; only the manager does.
 - The manager answers the same statements and questions about the employee, and the two are shown side by side.
@@ -84,7 +88,30 @@ Lost owner password: D1 > `atsr-appraisal` > Console, run `UPDATE users SET pass
 then sign in with `OWNER_INITIAL_PASSWORD` again.
 
 Sign-in details: passwords are hashed with PBKDF2 (50,000 rounds, per-user salt, plus `AUTH_PEPPER`). Ten failed sign-ins
-from one address lock it out for 15 minutes. Backups: D1 keeps 30 days of point-in-time recovery (Time Travel).
+from one address lock it out for 15 minutes. Backups: D1 keeps point-in-time recovery (Time Travel), 7 days on the free
+plan and 30 days on Workers Paid. The owner can also download a full backup any time: **Users > Download backup**.
+
+## Moving from Cloudflare to Hetzner
+
+Everyone keeps their sign-in, password and appraisals. Takes about 10 minutes once the Hetzner server is set up.
+
+1. **Ashiqur:** set up the Hetzner server with the steps below, but **skip step 4** (creating the owner). The accounts come from the backup.
+2. Pick a quiet time. Anything entered on Cloudflare after the backup is not moved, so ask everyone to stop using it until the new link is shared.
+3. **Owner, on Cloudflare:** Users > **Download backup**. Send the file to Ashiqur privately (it holds every appraisal and fee).
+4. **Ashiqur, on the server:**
+   ```
+   sudo systemctl stop atsr-appraisal
+   cd /opt/atsr-appraisal
+   sudo -u atsr-appraisal env DB_PATH=/opt/atsr-appraisal/data/appraisal.db node scripts/import-backup.js /path/to/atsr-appraisal-backup.json
+   sudo systemctl start atsr-appraisal
+   ```
+   Then delete the backup file from the server. If `AUTH_PEPPER` was set on Cloudflare, put the same value in `.env` as `AUTH_PEPPER=...`
+   before starting, or the moved passwords will not work.
+5. **Owner:** sign in at the new address and check the appraisals are there. Then share the new link with the team.
+6. Delete the Worker on Cloudflare (Settings > Danger zone) once everyone is on the new link.
+
+The import refuses to run on a database that already has data, so it cannot overwrite anything by mistake. To overwrite on purpose,
+add `--replace`; it keeps a copy of the old database first.
 
 ## Hetzner
 
@@ -168,6 +195,7 @@ throwaway server and database to prove who can see what at each stage (`scripts/
 ## Files
 
 - `server.js` API and sign-in (Hetzner)
+- `scripts/import-backup.js` loads a backup into the Hetzner database (used for the move from Cloudflare)
 - `worker/index.js`, `wrangler.jsonc` API and sign-in (Cloudflare)
 - `public/rules.js` who can see and do what at each stage, shared by browser and server
 - `scripts/db.js` database setup; seeds the "Accounts and verification (suggested)" KPI set

@@ -25,7 +25,12 @@
     print: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v8H6z"/></svg>',
   };
 
+  let inflight = 0; // requests still running, so a form can't be sent twice by double-clicking
   async function api(method, url, body) {
+    inflight++;
+    try { return await apiCall(method, url, body); } finally { inflight--; }
+  }
+  async function apiCall(method, url, body) {
     const opt = { method, headers: {}, credentials: 'same-origin' };
     if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
     const res = await fetch(url, opt);
@@ -48,6 +53,14 @@
     document.body.appendChild(d);
     d.addEventListener('close', () => d.remove());
     d.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => d.close()));
+    // One save per click: while a form's request is running, further submits are ignored and its buttons are greyed out.
+    d.querySelectorAll('form').forEach((f) => f.addEventListener('submit', (e) => {
+      if (f.dataset.busy) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      f.dataset.busy = '1';
+      const btns = [...f.querySelectorAll('button:not([data-close])')];
+      btns.forEach((b) => { b.disabled = true; });
+      const t = setInterval(() => { if (inflight === 0 || !d.open) { clearInterval(t); delete f.dataset.busy; btns.forEach((b) => { b.disabled = false; }); } }, 120);
+    }, true));
     d.showModal();
     if (onReady) onReady(d);
     return d;
@@ -754,7 +767,13 @@
         <label class="field">Manager <span class="hint">Who evaluates them by default</span><select name="manager_user_id">${opts(s ? s.manager_user_id : null, s ? s.user_id : null)}</select></label>
         ${s ? `<label class="switch"><input type="checkbox" name="active" ${s.active ? 'checked' : ''}> Active</label>` : ''}
         <div class="error hidden" id="sf-err"></div>
-        <div class="btn-row"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary">Save</button></div></form>`);
+        <div class="btn-row">${s ? '<button type="button" class="btn btn-ghost btn-danger" id="sf-del">Delete</button><span class="grow"></span>' : ''}<button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary">Save</button></div></form>`);
+      const del = dd.querySelector('#sf-del');
+      if (del) del.addEventListener('click', async () => {
+        if (!(await confirmBox(`Delete ${s.name}?`, 'This removes them from the Team list. Their sign-in account is not touched (turn that off on the Users page). Someone with appraisals cannot be deleted: untick Active instead, so their history is kept.', 'Delete'))) return;
+        try { await api('DELETE', `/api/staff/${s.id}`, {}); dd.close(); toast(`${s.name} deleted`); viewTeam(); }
+        catch (x) { const er = dd.querySelector('#sf-err'); er.textContent = x.message; er.classList.remove('hidden'); }
+      });
       dd.querySelector('#sf').addEventListener('submit', async (e) => {
         e.preventDefault(); const f = e.target;
         const body = { name: f.name.value, role_title: f.role_title.value, start_date: f.start_date.value, user_id: f.user_id.value || null, manager_user_id: f.manager_user_id.value || null };
@@ -772,7 +791,7 @@
   async function viewUsers() {
     if (!isAdmin()) { location.hash = '#/'; return; }
     const users = await api('GET', '/api/users');
-    shell('users', `<div class="page-head"><div><div class="eyebrow">Access</div><h1>Users</h1><p class="muted">Who can sign in. Owner and Admin set up appraisals, review and release, and fill in the fee. Team member: does their own self-assessment, evaluates their direct reports and gives peer feedback, and sees nothing else.</p></div><button class="btn btn-primary" id="add">+ Add user</button></div>
+    shell('users', `<div class="page-head"><div><div class="eyebrow">Access</div><h1>Users</h1><p class="muted">Who can sign in. Owner and Admin set up appraisals, review and release, and fill in the fee. Team member: does their own self-assessment, evaluates their direct reports and gives peer feedback, and sees nothing else.</p></div><div class="btn-row">${state.me.access === 'owner' ? '<button class="btn btn-outline" id="backup">Download backup</button>' : ''}<button class="btn btn-primary" id="add">+ Add user</button></div></div>
       <div class="card"><table class="list"><thead><tr><th>Name</th><th class="hide-m">Email</th><th>Access</th><th>Status</th><th></th></tr></thead><tbody>
       ${users.map((u) => `<tr><td><b>${esc(u.name)}</b></td><td class="hide-m">${esc(u.email)}</td>
         <td>${u.access === 'owner' ? '<span class="chip chip-final">Owner</span>' : `<select data-access="${u.id}" aria-label="Access level"><option value="admin" ${u.access === 'admin' ? 'selected' : ''}>Admin</option><option value="member" ${u.access === 'member' ? 'selected' : ''}>Team member</option></select>`}</td>
@@ -780,6 +799,18 @@
         <td><div class="btn-row">${u.access === 'owner' && state.me.access !== 'owner' ? '' : `<button class="btn btn-ghost btn-sm" data-reset="${u.id}" data-name="${esc(u.name)}">Reset password</button>`}
           ${u.access === 'owner' ? '' : `<button class="btn btn-ghost btn-sm" data-toggle="${u.id}" data-on="${u.active}">${u.active ? 'Turn off' : 'Turn on'}</button>`}</div></td></tr>`).join('')}
       </tbody></table></div>`);
+    const bk = app.querySelector('#backup');
+    if (bk) bk.addEventListener('click', async () => {
+      try {
+        const data = await api('GET', '/api/export');
+        const n = Object.values(data.tables).reduce((t, rows) => t + rows.length, 0);
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+        link.download = `atsr-appraisal-backup-${todayIso()}.json`;
+        document.body.appendChild(link); link.click(); link.remove();
+        toast(`Backup downloaded (${n} records). Keep it private: it holds every appraisal.`);
+      } catch (x) { toast(x.message); }
+    });
     app.querySelector('#add').addEventListener('click', () => {
       const dd = dialog(`<form class="d-body" id="uf"><h2>Add user</h2>
         <label class="field">Full name<input name="name" required></label><label class="field">Email<input type="email" name="email" required></label>

@@ -46,6 +46,23 @@ function setSessionCookie(res, token, maxAgeSec) {
 }
 const hashToken = (t) => crypto.createHash('sha256').update(t).digest('hex');
 
+// Passwords. New ones are bcrypt. Accounts moved from the Cloudflare version keep their PBKDF2 hash
+// ("pbkdf2$rounds$salt$hash", with AUTH_PEPPER if one was set there) and switch to bcrypt at their next password change.
+function checkPassword(password, stored) {
+  password = String(password || '');
+  stored = String(stored || '');
+  if (stored.startsWith('pbkdf2$')) {
+    const [, iters, salt, hash] = stored.split('$');
+    if (!salt || !hash) return false;
+    const pepper = process.env.AUTH_PEPPER;
+    const key = pepper ? crypto.createHmac('sha256', pepper).update(password).digest() : Buffer.from(password, 'utf8');
+    const want = Buffer.from(hash, 'base64');
+    const got = crypto.pbkdf2Sync(key, Buffer.from(salt, 'base64'), Number(iters), want.length, 'sha256');
+    return got.length === want.length && crypto.timingSafeEqual(got, want);
+  }
+  return stored.startsWith('$2') && bcrypt.compareSync(password, stored);
+}
+
 app.use((req, res, next) => {
   const token = parseCookies(req).atsr_sid;
   if (token) {
@@ -78,7 +95,7 @@ app.post('/api/login', (req, res) => {
   if (recent.length >= 10) return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
   const { email, password } = req.body || {};
   const user = db.prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE').get(String(email || '').trim());
-  if (!user || !user.active || !bcrypt.compareSync(String(password || ''), user.pass_hash)) {
+  if (!user || !user.active || !checkPassword(password, user.pass_hash)) {
     recent.push(now); attempts.set(ip, recent);
     return res.status(401).json({ error: 'Email or password is incorrect' });
   }
@@ -106,7 +123,7 @@ app.get('/api/me', requireAuth, (req, res) => {
 app.post('/api/me/password', requireAuth, (req, res) => {
   const { current, next: nextPw } = req.body || {};
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-  if (!bcrypt.compareSync(String(current || ''), user.pass_hash)) return res.status(400).json({ error: 'Current password is incorrect' });
+  if (!checkPassword(current, user.pass_hash)) return res.status(400).json({ error: 'Current password is incorrect' });
   if (String(nextPw || '').length < 10) return res.status(400).json({ error: 'Use at least 10 characters' });
   db.prepare('UPDATE users SET pass_hash = ?, must_change = 0 WHERE id = ?').run(bcrypt.hashSync(nextPw, 12), user.id);
   res.json({ ok: true });
@@ -153,6 +170,16 @@ app.post('/api/users/:id/reset', requireAuth, requireAdmin, (req, res) => {
   res.json({ ok: true, tempPassword: pw });
 });
 
+// ---------- backup: everything except sign-in sessions, as JSON. Owner only.
+// The same file comes out of the Cloudflare version; scripts/import-backup.js loads it into this server's database.
+app.get('/api/export', requireAuth, (req, res) => {
+  if (req.user.access !== 'owner') return res.status(403).json({ error: 'Owner only' });
+  const tables = {};
+  for (const t of ['users', 'staff', 'appraisals', 'appraisal_peers', 'appraisal_log', 'kpi_sets']) tables[t] = db.prepare(`SELECT * FROM ${t} ORDER BY id`).all();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ app: 'atsr-appraisal', schema: 3, source: 'hetzner', exported_at: new Date().toISOString(), tables });
+});
+
 // ---------- team (the people being appraised; owner/admin only)
 const activeUser = (id) => (id ? db.prepare('SELECT id, name, access FROM users WHERE id = ? AND active = 1').get(id) : null);
 function staffLinks(body, selfId) {
@@ -178,9 +205,24 @@ app.post('/api/staff', requireAuth, requireAdmin, (req, res) => {
   if (!name) return res.status(400).json({ error: 'Name is required' });
   const links = staffLinks(req.body || {});
   if (links.error) return res.status(400).json(links);
-  const info = db.prepare('INSERT INTO staff (name, role_title, start_date, user_id, manager_user_id) VALUES (?, ?, ?, ?, ?)')
-    .run(String(name).trim(), role_title || '', start_date || '', links.user_id ?? null, links.manager_user_id ?? null);
+  let info;
+  try {
+    info = db.prepare('INSERT INTO staff (name, role_title, start_date, user_id, manager_user_id) VALUES (?, ?, ?, ?, ?)')
+      .run(String(name).trim(), role_title || '', start_date || '', links.user_id ?? null, links.manager_user_id ?? null);
+  } catch (e) {
+    if (/UNIQUE/.test(e.message)) return res.status(400).json({ error: 'That sign-in account is already linked to someone on the team' });
+    throw e;
+  }
   res.json({ ok: true, id: info.lastInsertRowid });
+});
+// Only someone with no appraisals can be deleted. Anyone else is turned off (Active unticked), so their history stays.
+app.delete('/api/staff/:id', requireAuth, requireAdmin, (req, res) => {
+  const cur = db.prepare('SELECT * FROM staff WHERE id = ?').get(req.params.id);
+  if (!cur) return res.status(404).json({ error: 'Not found' });
+  const n = db.prepare('SELECT COUNT(*) AS n FROM appraisals WHERE staff_id = ?').get(cur.id).n;
+  if (n) return res.status(409).json({ error: `${cur.name} has ${n} appraisal${n > 1 ? 's' : ''}, so they can't be deleted. Untick Active instead.` });
+  db.prepare('DELETE FROM staff WHERE id = ?').run(cur.id);
+  res.json({ ok: true });
 });
 app.patch('/api/staff/:id', requireAuth, requireAdmin, (req, res) => {
   const cur = db.prepare('SELECT * FROM staff WHERE id = ?').get(req.params.id);

@@ -8,6 +8,13 @@ const Rules = require('../public/rules.js');
 const rate = (n, skip) => Object.fromEntries(Rules.RATED.filter((q) => q.id !== skip).map((q) => [q.id, { score: n, comment: '' }]));
 
 module.exports = async function checks({ ok, refused, U }) {
+    // Team members: one per sign-in account; only someone with no appraisals can be deleted, and only by owner/admin
+    const tmp = await ok('owner', 'POST', '/api/staff', { name: 'Temp Person', user_id: U.other });
+    await refused(400, 'owner', 'POST', '/api/staff', { name: 'Temp Person again', user_id: U.other });
+    await refused(403, 'mgr', 'DELETE', `/api/staff/${tmp.id}`, {});
+    await ok('owner', 'DELETE', `/api/staff/${tmp.id}`, {});
+    await refused(404, 'owner', 'DELETE', `/api/staff/${tmp.id}`, {});
+
     // Setup is owner/admin only
     await refused(403, 'mgr', 'GET', '/api/staff');
     await refused(403, 'emp', 'POST', '/api/appraisals', {});
@@ -125,6 +132,7 @@ module.exports = async function checks({ ok, refused, U }) {
     assert.strictEqual(row.score, 90.8);
     await refused(403, 'mgr', 'POST', `${A}/reopen`, { reason: 'x' });
     await ok('ceo', 'POST', `${A}/reopen`, { reason: 'Typo in goals' });
+    await refused(409, 'owner', 'DELETE', `/api/staff/${staff.id}`, {}); // has an appraisal: turn off instead
 
     // The CEO appraising his own direct report: blind until he has submitted his own evaluation
     const s2 = await ok('owner', 'POST', '/api/staff', { name: 'Max Manager', user_id: U.mgr });

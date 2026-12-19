@@ -112,6 +112,8 @@ function openDb() {
     console.log('Database upgraded to v3. A copy of the old one is at ' + file + '.before-v3');
   }
   createAll(db);
+  // One team member per sign-in account. Skipped while duplicates exist; delete them on the Team page and it applies at the next start.
+  try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS staff_user_once ON staff(user_id) WHERE user_id IS NOT NULL'); } catch (e) { console.warn('Two team members share a sign-in account. Delete the extra one on the Team page.'); }
   db.pragma(`user_version = ${SCHEMA}`);
   if (!db.prepare('SELECT COUNT(*) AS n FROM kpi_sets').get().n) {
     db.prepare('INSERT INTO kpi_sets (name, kpis) VALUES (?, ?)').run('Accounts and verification (suggested)', JSON.stringify(SUGGESTED_KPIS));

@@ -407,3 +407,7 @@ ol.steps p { margin: 2px 0 0; }
   .rate-label { text-align: left; }
   .metric-sum { grid-template-columns: 1fr 1fr; }
 }
+
+.btn-danger { color: #B42318; }
+:root[data-theme="dark"] .btn-danger { color: #FDA29B; }
+.btn-row .grow { flex: 1; }

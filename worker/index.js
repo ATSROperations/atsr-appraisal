@@ -102,6 +102,8 @@ async function ensureSchema(env) {
   if (!ready) {
     ready = (async () => {
       await env.DB.batch(SCHEMA.map((s) => env.DB.prepare(s)));
+      // One team member per sign-in account. Skipped while duplicates exist; it applies once they are deleted on the Team page.
+      try { await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS staff_user_once ON staff(user_id) WHERE user_id IS NOT NULL').run(); } catch (e) { console.warn('Duplicate sign-in links on the team: ' + e.message); }
       const n = await one(env, 'SELECT COUNT(*) AS n FROM kpi_sets');
       if (!n.n) await run(env, 'INSERT INTO kpi_sets (name, kpis) VALUES (?, ?)', 'Accounts and verification (suggested)', JSON.stringify(SUGGESTED_KPIS));
     })().catch((e) => { ready = null; throw e; });
@@ -256,6 +258,14 @@ async function api(req, env, path, method) {
     return json({ ok: true });
   }
 
+  // ----- backup: everything except sign-in sessions, as JSON. Owner only. Used to move the data to the Hetzner server.
+  if (path === '/api/export' && method === 'GET') {
+    if (me.access !== 'owner') fail(403, 'Owner only');
+    const tables = {};
+    for (const t of ['users', 'staff', 'appraisals', 'appraisal_peers', 'appraisal_log', 'kpi_sets']) tables[t] = await all(env, `SELECT * FROM ${t} ORDER BY id`);
+    return json({ app: 'atsr-appraisal', schema: 3, source: 'cloudflare', exported_at: new Date().toISOString(), tables });
+  }
+
   let m;
   // ----- users (owner/admin)
   if (path === '/api/users') {
@@ -298,10 +308,26 @@ async function api(req, env, path, method) {
     if (method === 'POST') {
       if (!b.name) fail(400, 'Name is required');
       const links = await staffLinks(env, b);
-      const info = await run(env, 'INSERT INTO staff (name, role_title, start_date, user_id, manager_user_id) VALUES (?, ?, ?, ?, ?)',
-        String(b.name).trim(), b.role_title || '', b.start_date || '', links.user_id ?? null, links.manager_user_id ?? null);
+      let info;
+      try {
+        info = await run(env, 'INSERT INTO staff (name, role_title, start_date, user_id, manager_user_id) VALUES (?, ?, ?, ?, ?)',
+          String(b.name).trim(), b.role_title || '', b.start_date || '', links.user_id ?? null, links.manager_user_id ?? null);
+      } catch (e) {
+        if (/UNIQUE/.test(String(e.message))) fail(400, 'That sign-in account is already linked to someone on the team');
+        throw e;
+      }
       return json({ ok: true, id: info.meta.last_row_id });
     }
+  }
+  // Only someone with no appraisals can be deleted. Anyone else is turned off (Active unticked), so their history stays.
+  if ((m = path.match(/^\/api\/staff\/(\d+)$/)) && method === 'DELETE') {
+    needAdmin(me);
+    const cur = await one(env, 'SELECT * FROM staff WHERE id = ?', Number(m[1]));
+    if (!cur) fail(404, 'Not found');
+    const n = (await one(env, 'SELECT COUNT(*) AS n FROM appraisals WHERE staff_id = ?', cur.id)).n;
+    if (n) fail(409, `${cur.name} has ${n} appraisal${n > 1 ? 's' : ''}, so they can't be deleted. Untick Active instead.`);
+    await run(env, 'DELETE FROM staff WHERE id = ?', cur.id);
+    return json({ ok: true });
   }
   if ((m = path.match(/^\/api\/staff\/(\d+)$/)) && method === 'PATCH') {
     needAdmin(me);
