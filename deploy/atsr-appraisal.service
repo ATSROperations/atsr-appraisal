@@ -1,0 +1,18 @@
+[Unit]
+Description=ATSR Appraisal app
+After=network.target
+
+[Service]
+Type=simple
+User=atsr-appraisal
+WorkingDirectory=/opt/atsr-appraisal
+EnvironmentFile=/opt/atsr-appraisal/.env
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=full
+ReadWritePaths=/opt/atsr-appraisal/data
+
+[Install]
+WantedBy=multi-user.target
