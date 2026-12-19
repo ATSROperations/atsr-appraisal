@@ -244,29 +244,11 @@ function saveRec(rec) {
 }
 const nowIso = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
 
-// Keep only the fields we expect, as short strings, so a form can never carry anything else.
+const { cleanTemplate, cleanForm } = Rules; // keep only the fields we expect (shared with the Cloudflare version)
 const str = (v, n = 4000) => String(v ?? '').slice(0, n);
 const numStr = (v) => (v === '' || v === null || v === undefined || !Number.isFinite(Number(v)) ? '' : String(v).slice(0, 12));
 const isoDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
-const rowId = (v) => (/^[a-z0-9]{3,12}$/.test(String(v || '')) ? String(v) : Calc.uid());
-function cleanTemplate(t) {
-  t = t || {};
-  return {
-    kpis: (Array.isArray(t.kpis) ? t.kpis : []).slice(0, 30).map((k) => ({ id: rowId(k.id), name: str(k.name, 600), weight: numStr(k.weight) })),
-    timeliness: (Array.isArray(t.timeliness) ? t.timeliness : []).slice(0, 15).map((m) => ({ id: rowId(m.id), name: str(m.name, 600) })),
-  };
-}
-function cleanForm(f, kind, template) {
-  f = f || {};
-  const out = Calc.blankForm(kind);
-  for (const k of template.kpis) { const v = (f.kpis || {})[k.id]; if (v) out.kpis[k.id] = { met: numStr(v.met), outOf: numStr(v.outOf), evidence: str(v.evidence, 1500) }; }
-  for (const m of template.timeliness) { const v = (f.timeliness || {})[m.id]; if (v) out.timeliness[m.id] = { onTime: numStr(v.onTime), total: numStr(v.total), source: str(v.source, 1500) }; }
-  const q = f.quality || {};
-  out.quality = { audits: numStr(q.audits), passed: numStr(q.passed), assigned: numStr(q.assigned), notes: str(q.notes) };
-  for (const k of Object.keys(out.summary)) out.summary[k] = str((f.summary || {})[k]);
-  if (kind === 'mgr') { const c = f.conditions || {}; out.conditions = { noShows: numStr(c.noShows), conductBreach: !!c.conductBreach, notes: str(c.notes) }; }
-  return out;
-}
+const ratingsLeft = (form) => { const n = Rules.unrated(form); return n ? `Rate all ${Rules.RATED.length} statements before submitting (${n} left)` : ''; };
 function checkPeople(staff, managerId, reviewerId) {
   const m = activeUser(Number(managerId)), r = activeUser(Number(reviewerId));
   if (!m) return { error: 'Choose the manager who will give the evaluation' };
@@ -372,6 +354,7 @@ app.put('/api/appraisals/:id', requireAuth, (req, res) => {
 app.post('/api/appraisals/:id/submit-self', requireAuth, (req, res) => {
   const x = ctx(req, res); if (!x) return;
   if (!x.c.submitSelf) return deny(res, 'submit the self-assessment');
+  if (ratingsLeft(x.rec.self)) return res.status(400).json({ error: ratingsLeft(x.rec.self) });
   x.rec.self_status = 'submitted'; x.rec.self_submitted_at = nowIso();
   saveRec(x.rec); log(x.rec.id, req.user.id, 'Self-assessment submitted');
   res.json({ ok: true });
@@ -383,6 +366,7 @@ app.post('/api/appraisals/:id/submit-manager', requireAuth, (req, res) => {
   const r = Calc.score(x.rec.template, x.rec.mgr, x.rec.fee);
   if (r.score === null) return res.status(400).json({ error: 'Enter at least one Output KPI before submitting' });
   if (!r.weightsOk) return res.status(400).json({ error: `KPI weights total ${r.weightTotal}%. They must total 100%.` });
+  if (ratingsLeft(x.rec.mgr)) return res.status(400).json({ error: ratingsLeft(x.rec.mgr) });
   x.rec.manager_status = 'submitted'; x.rec.manager_submitted_at = nowIso();
   saveRec(x.rec); log(x.rec.id, req.user.id, "Manager's evaluation submitted");
   res.json({ ok: true });

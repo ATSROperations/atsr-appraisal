@@ -174,7 +174,7 @@
       </tr>`).join('');
     shell('home', `
       <div class="page-head"><div><div class="eyebrow">Annual appraisals</div><h1>Appraisals</h1><p class="muted">${admin
-        ? 'Each person fills in their own part without seeing the others. The reviewer compares them, then releases the self-assessment to the manager before the talk.'
+        ? 'The employee rates themselves, the manager scores the numbers and rates the employee on the same statements, each without seeing the other. The reviewer compares them, then releases the self-assessment to the manager before the talk.'
         : 'Your own appraisal, the evaluations you give your direct reports, and any peer feedback you have been asked for.'}</p></div>
         ${admin ? '<button class="btn btn-primary" id="new">+ New appraisal</button>' : ''}</div>
       ${admin ? `<div class="grid-3">
@@ -210,7 +210,7 @@
         <label class="field full">Appraisal talk date <span class="hint">The other dates are worked back from this. You can change any of them.</span><input type="date" name="talk_date" required></label>
         ${DATE_LABELS.map(([k, l]) => `<label class="field">${l}<input type="date" name="${k}"></label>`).join('')}
       </div>
-      <label class="field">Starting KPIs <span class="hint">The employee and the manager fill in the same list. It can be edited until the first form is submitted.</span><select name="kpis" id="kpi-src"></select></label>
+      <label class="field">Starting KPIs <span class="hint">The manager fills in the numbers. The list can be edited until the manager submits.</span><select name="kpis" id="kpi-src"></select></label>
       <div class="field"><span>Peers <span class="hint">Optional. Written feedback only, read by the reviewer, not scored.</span></span><div class="checks" id="na-peers"></div></div>
       <div class="error hidden" id="na-err"></div>
       <div class="btn-row"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" type="submit">Create</button></div></form>`);
@@ -269,19 +269,21 @@
     const url = `/api/appraisals/${id}`;
     const first = v.staff_name.split(' ')[0];
     const reload = (keep) => { flushPending = null; return viewAppraisal(id, keep || {}).catch((x) => toast(x.message)); };
-    const peerOnly = !v.template;
+    const peerOnly = c.peer && !c.admin; // a peer gets their own form and nothing else
     const users = c.admin ? (await api('GET', '/api/users')).filter((u) => u.active) : [];
 
-    // What this person fills in or reads as a scorecard: their self-assessment, or the manager's evaluation
-    let mode = null;
-    if (c.employee) mode = v.mgr && ui.tab !== 'self' ? 'mgr' : 'self';
-    else if (c.manager) mode = 'mgr';
+    // The measured scorecard (KPI numbers) is the manager's. The employee sees it only once the appraisal is final.
+    // The employee's own form is the self-assessment: 1 to 5 ratings and written answers.
+    const final = v.status === 'final';
+    const mode = c.manager || (c.employee && final && v.mgr) ? 'mgr' : null;
+    const selfMode = c.employee && !mode;
     const eT = !!mode && c.editTemplate;
-    const eF = mode === 'self' ? c.editSelf : mode === 'mgr' ? c.editMgr : false;
+    const eF = mode === 'mgr' && c.editMgr;
     const M = { template: v.template, self: v.self, mgr: v.mgr, fee: v.fee || { current: '', effective: '' }, review: v.review, peer: v.myPeer ? v.myPeer.answers : null,
       dates: Object.fromEntries([...Rules.DATE_FIELDS, 'period_start', 'period_end'].map((k) => [k, v[k] || ''])) };
-    const final = v.status === 'final';
     const dis = (on) => (on ? '' : 'disabled');
+    const selfLabel = c.employee ? 'You' : `${first} (self)`;
+    const mgrLabel = v.manager_name || 'Manager';
 
     // ----- pieces
     const kpiRows = () => M.template.kpis.map((k, i) => { const f = (mode && M[mode].kpis[k.id]) || {}; return mode ? `<div class="kpi-row">
@@ -311,27 +313,25 @@
       </div>`; }).join('');
 
     function scorecard() {
-      const f = M[mode];
-      const self = mode === 'self';
-      const who = self ? 'you' : 'this person';
+      const f = M.mgr;
       return `
         <section class="card">
           <div class="section-title"><span class="step">1</span><h2>Output</h2><span class="weight-pill">50% of score</span></div>
-          <p class="section-intro">Role KPIs, each counted as met out of a total (for example 18 of 20 receipts updated on time). ${self ? 'Enter your own numbers and say where they come from. Your manager fills in the same list separately.' : 'Weights must total 100%. A KPI with no "out of" is left out.'}${eT ? ' The KPI list can be edited until the first form is submitted.' : ''}</p>
+          <p class="section-intro">Role KPIs, each counted as met out of a total (for example 18 of 20 receipts updated on time), from the records. Weights must total 100%. A KPI with no "out of" is left out.${eT ? ' The KPI list can be edited until you submit.' : ''}</p>
           <div class="rows"><div class="row-head kpi"><span>KPI and target</span><span>Weight %</span><span>Met</span><span>Out of</span><span>%</span><span>Source or evidence</span><span></span></div><div class="rows" id="kpis">${kpiRows()}</div></div>
           ${eT ? '<div class="btn-row add-row"><button class="btn btn-outline btn-sm" id="add-kpi">+ Add KPI</button>' + (isAdmin() ? '<button class="btn btn-ghost btn-sm" id="save-set">Save these KPIs as a set</button>' : '') + '</div>' : ''}
           <div class="total-line"><span>Weights total: <b id="w-total">–</b> <span class="chip" id="w-chip"></span></span><span><b>Output score</b> <b id="output">–</b></span></div>
         </section>
         <section class="card">
           <div class="section-title"><span class="step">2</span><h2>Quality</h2><span class="weight-pill">30% of score</span></div>
-          <p class="section-intro">From the QA audit app. Count only the checks assigned to ${who}, across every audit of files ${self ? 'you' : 'they'} handled in the period.${self ? ' Leave blank if you do not have the numbers.' : ''}</p>
+          <p class="section-intro">From the QA audit app. Count only the checks assigned to this person, across every audit of files they handled in the period.</p>
           <div class="facts">
-            <label class="field">Audits<input type="number" min="0" step="1" data-path="${mode}.quality.audits" value="${esc(f.quality.audits)}" ${dis(eF)}></label>
-            <label class="field">Checks passed<input type="number" min="0" step="1" data-path="${mode}.quality.passed" value="${esc(f.quality.passed)}" ${dis(eF)}></label>
-            <label class="field">Checks assigned<input type="number" min="0" step="1" data-path="${mode}.quality.assigned" value="${esc(f.quality.assigned)}" ${dis(eF)}></label>
+            <label class="field">Audits<input type="number" min="0" step="1" data-path="mgr.quality.audits" value="${esc(f.quality.audits)}" ${dis(eF)}></label>
+            <label class="field">Checks passed<input type="number" min="0" step="1" data-path="mgr.quality.passed" value="${esc(f.quality.passed)}" ${dis(eF)}></label>
+            <label class="field">Checks assigned<input type="number" min="0" step="1" data-path="mgr.quality.assigned" value="${esc(f.quality.assigned)}" ${dis(eF)}></label>
             <div class="field"><span>Quality score</span><div class="big-calc" id="quality">–</div></div>
           </div>
-          <label class="field">Notes<textarea rows="2" data-path="${mode}.quality.notes" placeholder="${self ? 'Anything that explains the numbers' : 'Repeat findings, coaching given'}" ${dis(eF)}>${esc(f.quality.notes)}</textarea></label>
+          <label class="field">Notes<textarea rows="2" data-path="mgr.quality.notes" placeholder="Repeat findings, coaching given" ${dis(eF)}>${esc(f.quality.notes)}</textarea></label>
         </section>
         <section class="card">
           <div class="section-title"><span class="step">3</span><h2>Timeliness</h2><span class="weight-pill">20% of score</span></div>
@@ -340,7 +340,7 @@
           ${eT ? '<div class="btn-row add-row"><button class="btn btn-outline btn-sm" id="add-t">+ Add measure</button></div>' : ''}
           <div class="total-line"><span class="muted">A part with no data is left out and the other weights are spread over the rest.</span><span><b>Timeliness score</b> <b id="timeliness">–</b></span></div>
         </section>
-        ${self ? '' : `<section class="card">
+        <section class="card">
           <div class="section-title"><span class="step">4</span><h2>Pass or fail conditions</h2></div>
           <p class="section-intro">Not scored. Either one makes the appraisal not successful, whatever the score. Leave taken within entitlement never counts.</p>
           <div class="form-grid">
@@ -348,45 +348,71 @@
             <div class="field"><span>&nbsp;</span><label class="switch"><input type="checkbox" data-path="mgr.conditions.conductBreach" ${f.conditions.conductBreach ? 'checked' : ''} ${dis(eF)}> Conduct breach this year</label></div>
             <label class="field full">Notes<textarea rows="2" data-path="mgr.conditions.notes" placeholder="Dates and source for any no-show or breach" ${dis(eF)}>${esc(f.conditions.notes)}</textarea></label>
           </div>
-        </section>`}
-        <section class="card">
-          <div class="section-title"><span class="step">${self ? 4 : 5}</span><h2>${self ? 'Your reflection' : 'Feedback and goals'}</h2></div>
-          <p class="section-intro">Not scored. ${self ? 'In your own words. The reviewer reads this next to your manager\'s feedback.' : '"What went well" and the goals go into the appraisal letter.'}</p>
-          <div class="form-grid">
-            <label class="field full">What went well <span class="hint">Two or three specific examples</span><textarea rows="3" data-path="${mode}.summary.wentWell" ${dis(eF)}>${esc(f.summary.wentWell)}</textarea></label>
-            <label class="field full">${self ? 'Where I want to improve' : 'Development areas'}<textarea rows="3" data-path="${mode}.summary.development" ${dis(eF)}>${esc(f.summary.development)}</textarea></label>
-            <label class="field full">Goals for next year${self ? '' : ' <span class="hint">Or focus areas for the 3 months, if re-evaluating</span>'}<textarea rows="3" data-path="${mode}.summary.goals" ${dis(eF)}>${esc(f.summary.goals)}</textarea></label>
-            ${self ? `<label class="field full">Anything else, or support you need <span class="hint">Optional</span><textarea rows="2" data-path="self.summary.other" ${dis(eF)}>${esc(f.summary.other)}</textarea></label>` : ''}
-          </div>
         </section>`;
     }
 
-    // Self-assessment next to the manager's evaluation. Shown to the reviewer, and to the manager after release.
-    function compareInner() {
-      const T = M.template;
-      const rs = v.self ? Calc.score(T, v.self) : null;
-      const rm = M.mgr ? Calc.score(T, M.mgr, M.fee) : null;
-      const rb = v.blind ? Calc.score(T, v.blind) : null;
-      const cell = (met, of, p) => (p === null || p === undefined ? '<span class="muted">–</span>' : `<b>${Math.round(p)}%</b> <span class="muted small">${esc(met)} of ${esc(of)}</span>`);
-      const gap = (a, b) => { if (a === null || b === null || a === undefined || b === undefined) return ''; const g = Math.round((a - b) * 10) / 10; return Math.abs(g) >= 10 ? `<span class="chip chip-over">Self ${g > 0 ? '+' : ''}${g}</span>` : `<span class="muted small">${g > 0 ? '+' : ''}${g}</span>`; };
-      const was = (now, before) => (before !== null && before !== undefined && now !== null && Math.abs(now - before) > 0.05 ? `<div class="was">Given blind: ${Math.round(before * 10) / 10}%</div>` : '');
-      const part = (label, k) => `<tr class="part"><td>${label}</td><td>${rs ? pctTxt(rs[k]) : '–'}</td><td>${rm ? pctTxt(rm[k]) + was(rm[k], rb ? rb[k] : null) : '–'}</td><td>${rs && rm ? gap(rs[k], rm[k]) : ''}</td></tr>`;
-      const sv = (form, grp, id) => ((form || {})[grp] || {})[id] || {};
-      const kp = T.kpis.map((k, i) => { if (!k.name) return ''; const a = sv(v.self, 'kpis', k.id), b = sv(M.mgr, 'kpis', k.id); const pa = rs ? rs.kpiPct[i] : null, pb = rm ? rm.kpiPct[i] : null;
-        return `<tr><td>${esc(k.name)} <span class="muted small">· ${esc(k.weight || 0)}%</span></td><td>${cell(a.met, a.outOf, pa)}${a.evidence ? `<div class="evd">${esc(a.evidence)}</div>` : ''}</td><td>${cell(b.met, b.outOf, pb)}${was(pb, rb ? rb.kpiPct[i] : null)}${b.evidence ? `<div class="evd">${esc(b.evidence)}</div>` : ''}</td><td>${gap(pa, pb)}</td></tr>`; }).join('');
-      const tm = T.timeliness.map((t, i) => { if (!t.name) return ''; const a = sv(v.self, 'timeliness', t.id), b = sv(M.mgr, 'timeliness', t.id); const pa = rs ? rs.tPcts[i] : null, pb = rm ? rm.tPcts[i] : null;
-        return `<tr><td>${esc(t.name)}</td><td>${cell(a.onTime, a.total, pa)}</td><td>${cell(b.onTime, b.total, pb)}${was(pb, rb ? rb.tPcts[i] : null)}</td><td>${gap(pa, pb)}</td></tr>`; }).join('');
-      const qa = (form, r) => (form && r ? cell(form.quality.passed, form.quality.assigned, r.quality) : '<span class="muted">–</span>');
-      const sum = (label, k, selfLabel) => `<div class="cmp-text"><h3>${label}</h3><div class="two"><div><div class="eyebrow">${first}${selfLabel ? ' · ' + selfLabel : ''}</div><p>${v.self ? para(v.self.summary[k]) : '<span class="muted">Not submitted</span>'}</p></div><div><div class="eyebrow">${esc(v.manager_name || 'Manager')}</div><p>${M.mgr ? para(M.mgr.summary[k]) : '<span class="muted">Not submitted</span>'}</p></div></div></div>`;
-      return `<table class="cmp"><thead><tr><th></th><th>${esc(first)} (self)</th><th>${esc(v.manager_name || 'Manager')}</th><th>Gap</th></tr></thead><tbody>
-        <tr class="total"><td>Overall score</td><td>${rs ? pctTxt(rs.score) : '<span class="muted">Not submitted</span>'}</td><td>${rm ? pctTxt(rm.score) + was(rm.score, rb ? rb.score : null) : '<span class="muted">Not submitted</span>'}</td><td>${rs && rm ? gap(rs.score, rm.score) : ''}</td></tr>
-        ${part('Output', 'output')}${kp}
-        ${part('Quality', 'quality')}<tr><td>QA checks passed</td><td>${qa(v.self, rs)}</td><td>${qa(M.mgr, rm)}</td><td></td></tr>
-        ${part('Timeliness', 'timeliness')}${tm}
+    // The 1 to 5 ratings and written questions. kind 'self': the employee about themselves. kind 'mgr': the manager about the employee.
+    function ratingsForm(kind, steps) {
+      const f = M[kind];
+      const can = kind === 'self' ? c.editSelf : c.editMgr;
+      const self = kind === 'self';
+      const item = (q) => { const a = (f.ratings || {})[q.id] || {}; return `<div class="rate-q">
+          <div class="rate-head"><div><b>${esc(q.title)}</b><div class="muted small">${esc(q.text)}</div></div>
+            <div class="rate-pick" role="radiogroup" aria-label="${esc(q.title)}">${Rules.RATING_SCALE.map(([n, l]) => `<label title="${esc(l)}"><input type="radio" name="r-${kind}-${q.id}" value="${n}" data-path="${kind}.ratings.${q.id}.score" ${Number(a.score) === n ? 'checked' : ''} ${dis(can)}><span>${n}</span></label>`).join('')}</div></div>
+          <div class="rate-label muted small" id="rl-${q.id}"></div>
+          <textarea rows="2" data-path="${kind}.ratings.${q.id}.comment" placeholder="${self ? 'Why this rating? Give an example.' : 'Why this rating? Give an example you saw.'}" aria-label="Comment on ${esc(q.title)}" ${dis(can)}>${esc(a.comment)}</textarea></div>`; };
+      return `
+        <section class="card">
+          <div class="section-title">${steps ? `<span class="step">${steps[0]}</span>` : ''}<h2>${self ? 'How do you rate yourself?' : `How do you rate ${esc(first)}?`}</h2><span class="weight-pill">Not scored</span></div>
+          <p class="${steps ? 'section-intro' : 'muted'}">${self ? `Rate yourself from 1 to 5 on each statement, honestly, and say why. Your manager rates you on the same statements, separately. The two are compared to see where you agree and where you see things differently.`
+            : `Rate ${esc(first)} from 1 to 5 on the same statements ${esc(first)} rates themselves on. These ratings do not change the appraisal score. They show where the two of you agree and where you see things differently.`}</p>
+          <div class="scale-key">${Rules.RATING_SCALE.map(([n, l]) => `<span><b>${n}</b> ${esc(l)}</span>`).join('')}</div>
+          <div class="rate-list">${Rules.RATED.map(item).join('')}</div>
+          <div class="total-line"><span>Rated <b id="rated-count">–</b> of ${Rules.RATED.length}</span><span><b>Average</b> <b id="rated-avg">–</b></span></div>
+        </section>
+        <section class="card">
+          <div class="section-title">${steps ? `<span class="step">${steps[1]}</span>` : ''}<h2>${self ? 'In your own words' : 'Written feedback'}</h2><span class="weight-pill">Not scored</span></div>
+          <p class="${steps ? 'section-intro' : 'muted'}">${self ? 'Your manager answers the same questions about you.' : `${esc(first)} answers the same questions. The achievements and goals go into the appraisal letter.`}</p>
+          <div class="form-grid">${Rules.OPEN.map((q) => `<label class="field full">${esc((self ? q.self : q.mgr).replace('{name}', first))}<textarea rows="3" data-path="${kind}.open.${q.id}" ${dis(can)}>${esc((f.open || {})[q.id])}</textarea></label>`).join('')}</div>
+        </section>`;
+    }
+
+    // The manager's measured scorecard, read-only, for the reviewer.
+    function metricsBlock() {
+      const T = M.template, f = M.mgr;
+      const r = Calc.score(T, f, M.fee), rb = v.blind ? Calc.score(T, v.blind) : null;
+      const was = (now, before) => (before !== null && before !== undefined && now !== null && Math.abs(now - before) > 0.05 ? ` <span class="was">Given blind: ${Math.round(before * 10) / 10}%</span>` : '');
+      const n = (x) => (x === '' || x == null ? '–' : esc(x));
+      const cond = f.conditions || {};
+      return `<div class="metric-sum"><div class="main"><span>Appraisal score</span><b>${pctTxt(r.score)}</b><span>${esc(r.outcome || '')}${was(r.score, rb ? rb.score : null)}</span></div>
+          <div><span>Output · 50%</span><b>${pctTxt(r.output)}</b>${was(r.output, rb ? rb.output : null)}</div><div><span>Quality · 30%</span><b>${pctTxt(r.quality)}</b>${was(r.quality, rb ? rb.quality : null)}</div><div><span>Timeliness · 20%</span><b>${pctTxt(r.timeliness)}</b>${was(r.timeliness, rb ? rb.timeliness : null)}</div></div>
+        <table class="cmp"><thead><tr><th>KPI and target</th><th>Weight</th><th>Met</th><th>%</th><th>Source</th></tr></thead><tbody>
+          ${T.kpis.map((k, i) => { if (!k.name) return ''; const a = (f.kpis || {})[k.id] || {}; return `<tr><td>${esc(k.name)}</td><td>${esc(k.weight || 0)}%</td><td>${n(a.met)} of ${n(a.outOf)}</td><td><b>${r.kpiPct[i] === null ? '–' : Math.round(r.kpiPct[i]) + '%'}</b>${was(r.kpiPct[i], rb ? rb.kpiPct[i] : null)}</td><td class="muted small">${esc(a.evidence)}</td></tr>`; }).join('')}
+          <tr><td>QA checks passed</td><td></td><td>${n(f.quality.passed)} of ${n(f.quality.assigned)}</td><td><b>${r.quality === null ? '–' : Math.round(r.quality) + '%'}</b></td><td class="muted small">${esc(f.quality.notes)}</td></tr>
+          ${T.timeliness.map((t, i) => { if (!t.name) return ''; const a = (f.timeliness || {})[t.id] || {}; return `<tr><td>${esc(t.name)}</td><td></td><td>${n(a.onTime)} of ${n(a.total)}</td><td><b>${r.tPcts[i] === null ? '–' : Math.round(r.tPcts[i]) + '%'}</b></td><td class="muted small">${esc(a.source)}</td></tr>`; }).join('')}
         </tbody></table>
-        <p class="muted small cmp-note">The manager's evaluation is the final score. Gaps of 10 points or more are flagged as points to talk through.${rb ? ' "Given blind" shows the manager\'s number before seeing the self-assessment, where it has changed since.' : ''}</p>
-        ${sum('What went well', 'wentWell')}${sum('Development', 'development')}${sum('Goals for next year', 'goals')}
-        ${v.self && v.self.summary.other ? `<div class="cmp-text"><h3>Anything else from ${esc(first)}</h3><p>${para(v.self.summary.other)}</p></div>` : ''}`;
+        <p class="muted small cmp-note">No-shows: ${n(cond.noShows || 0)} · Conduct breach: ${cond.conductBreach ? 'Yes' : 'No'}${cond.notes ? ' · ' + esc(cond.notes) : ''}${r.failedConditions.length ? ` · <b>Not successful because of: ${esc(r.failedConditions.join(', '))}</b>` : ''}</p>`;
+    }
+
+    // The employee's ratings next to the manager's. Shown to the reviewer, to the manager after release, and to the employee once final.
+    function compareInner() {
+      const S = v.self, G = M.mgr, B = v.blind;
+      const lab = (n) => (Rules.RATING_SCALE.find((x) => x[0] === n) || [0, ''])[1];
+      const cell = (form, q) => { if (!form) return '<span class="muted">Not submitted</span>'; const n = Rules.ratingOf(form, q.id); const cm = ((form.ratings || {})[q.id] || {}).comment;
+        return `${n === null ? '<span class="muted">–</span>' : `<b>${n}</b> <span class="muted small">${esc(lab(n))}</span>`}${cm ? `<div class="evd">${esc(cm)}</div>` : ''}`; };
+      const gap = (a, b) => { if (a === null || b === null) return ''; const g = Math.round((a - b) * 10) / 10;
+        if (Math.abs(g) >= Rules.FLAG_GAP) return `<span class="chip chip-over">${c.employee ? 'You' : 'Self'} ${g > 0 ? 'higher +' : 'lower '}${g}</span>`;
+        return g === 0 ? '<span class="muted small">Same</span>' : `<span class="muted small">${g > 0 ? '+' : ''}${g}</span>`; };
+      const was = (q) => { if (!B || !G) return ''; const now = Rules.ratingOf(G, q.id), before = Rules.ratingOf(B, q.id); return before !== null && now !== before ? `<div class="was">Given blind: ${before}</div>` : ''; };
+      const sa = S ? Rules.ratingAvg(S) : null, ga = G ? Rules.ratingAvg(G) : null;
+      const flagged = S && G ? Rules.RATED.filter((q) => { const a = Rules.ratingOf(S, q.id), b = Rules.ratingOf(G, q.id); return a !== null && b !== null && Math.abs(a - b) >= Rules.FLAG_GAP; }).length : 0;
+      const ans = (form, q) => (form ? para((form.open || {})[q.id]) : '<span class="muted">Not submitted</span>');
+      return `<table class="cmp"><thead><tr><th>Rated 1 to 5</th><th>${esc(selfLabel)}</th><th>${esc(mgrLabel)}</th><th>Gap</th></tr></thead><tbody>
+        ${Rules.RATED.map((q) => `<tr><td><b>${esc(q.title)}</b><div class="muted small">${esc(q.text)}</div></td><td>${cell(S, q)}</td><td>${cell(G, q)}${was(q)}</td><td>${S && G ? gap(Rules.ratingOf(S, q.id), Rules.ratingOf(G, q.id)) : ''}</td></tr>`).join('')}
+        <tr class="total"><td>Average</td><td>${sa === null ? '–' : sa.toFixed(1)}</td><td>${ga === null ? '–' : ga.toFixed(1)}</td><td>${sa !== null && ga !== null ? gap(sa, ga) : ''}</td></tr>
+        </tbody></table>
+        <p class="muted small cmp-note">${S && G ? `${flagged ? `${flagged} of ${Rules.RATED.length} statements are ${Rules.FLAG_GAP} or more points apart. Those are the ones to talk through.` : `No statement is ${Rules.FLAG_GAP} or more points apart.`} ` : ''}These ratings are not scored. The appraisal score comes from the measured scorecard.${B ? ' "Given blind" shows the manager\'s rating before seeing the self-assessment, where it has changed since.' : ''}</p>
+        ${Rules.OPEN.map((q) => `<div class="cmp-text"><h3>${esc(q.short)}</h3><div class="two"><div><div class="eyebrow">${esc(selfLabel)}</div><p>${ans(S, q)}</p></div><div><div class="eyebrow">${esc(mgrLabel)}</div><p>${ans(G, q)}</p></div></div></div>`).join('')}`;
     }
 
     function statusCards() {
@@ -448,20 +474,20 @@
 
     // ----- page
     const banner = [];
-    if (mode === 'self' && !final) {
+    if (selfMode && !final) {
       if (v.self_status === 'submitted') banner.push('Your self-assessment is submitted and locked. Your manager will see it only after the reviewer releases it, shortly before your appraisal talk.');
       else if (!c.editSelf) banner.push(`Your self-assessment opens on ${esc(fdate(v.self_open))}.`);
-      else banner.push(`This is your own view of your year. Your manager evaluates you separately and cannot see this until the reviewer releases it before your appraisal talk.${v.self_due ? ` Due ${esc(fdate(v.self_due))}.` : ''}`);
+      else banner.push(`This is how you see your own year. Your manager rates you on the same statements separately, and cannot see your answers until the reviewer releases them before your appraisal talk.${v.self_due ? ` Due ${esc(fdate(v.self_due))}.` : ''}`);
     }
     if (c.manager && !final) {
-      if (v.status === 'released') banner.push(v.self ? `${esc(first)}'s self-assessment has been released to you. Read it next to your evaluation, make any final changes, hold the appraisal talk, then finalise.` : `Released to you. ${esc(first)} did not submit a self-assessment. Make any final changes, hold the appraisal talk, then finalise.`);
+      if (v.status === 'released') banner.push(v.self ? `${esc(first)}'s self-assessment has been released to you. Read it next to your ratings, make any final changes, hold the appraisal talk, then finalise.` : `Released to you. ${esc(first)} did not submit a self-assessment. Make any final changes, hold the appraisal talk, then finalise.`);
       else if (v.manager_status === 'submitted') banner.push(`Your evaluation is submitted and locked. ${esc(v.reviewer_name || 'The reviewer')} will speak with you, then release ${esc(first)}'s self-assessment to you before the talk.`);
-      else banner.push(`Give your own evaluation of ${esc(first)}. You will not see ${esc(first)}'s self-assessment until ${esc(v.reviewer_name || 'the reviewer')} has spoken with you and released it.${v.manager_due ? ` Due ${esc(fdate(v.manager_due))}.` : ''}`);
+      else banner.push(`Fill in ${esc(first)}'s numbers from the records, then rate ${esc(first)} on the same statements ${esc(first)} rates themselves on. You will not see ${esc(first)}'s answers until ${esc(v.reviewer_name || 'the reviewer')} has spoken with you and released them.${v.manager_due ? ` Due ${esc(fdate(v.manager_due))}.` : ''}`);
     }
-    if (final && !peerOnly) banner.push(c.employee ? 'Your appraisal is final. This is the scorecard from your manager\'s evaluation.' : `This appraisal is final and read-only.${c.reopen ? ' Reopen it to make changes.' : ''}`);
+    if (final && !peerOnly) banner.push(c.employee ? 'Your appraisal is final. Your score comes from the measured scorecard. Your ratings are shown next to your manager\'s.' : `This appraisal is final and read-only.${c.reopen ? ' Reopen it to make changes.' : ''}`);
 
     const actions = [];
-    if (mode || v.mgr) actions.push(`<button class="btn btn-outline btn-sm" id="print">${ICON.print} Print or save PDF</button>`);
+    if (mode || selfMode || v.mgr) actions.push(`<button class="btn btn-outline btn-sm" id="print">${ICON.print} Print or save PDF</button>`);
     if (c.submitSelf) actions.push('<button class="btn btn-primary btn-sm" id="submit-self">Submit self-assessment</button>');
     if (c.submitMgr) actions.push('<button class="btn btn-primary btn-sm" id="submit-mgr">Submit evaluation</button>');
     if (c.finalise) actions.push('<button class="btn btn-primary btn-sm" id="finalise">Finalise after the talk</button>');
@@ -469,17 +495,19 @@
     if (c.remove) actions.push('<button class="btn btn-ghost btn-sm" id="delete">Delete</button>');
 
     const stageBar = peerOnly ? '' : `<ol class="stagebar">${Rules.STAGES.map(([k, l], i) => { const at = Rules.STAGES.findIndex((x) => x[0] === v.stage); return `<li class="${i < at ? 'done' : i === at ? 'now' : ''}"><span>${i < at ? '✓' : i + 1}</span>${l}</li>`; }).join('')}</ol>`;
-    const showCompare = !peerOnly && (c.review || (c.manager && v.status !== 'open'));
-    const tabs = c.employee && v.mgr ? `<div class="tabs"><button class="${mode === 'mgr' ? 'on' : ''}" data-tab="mgr">Final scorecard</button><button class="${mode === 'self' ? 'on' : ''}" data-tab="self">My self-assessment</button></div>` : '';
+    const showCompare = !peerOnly && (c.review || (c.manager && v.status !== 'open') || (c.employee && final && !!v.mgr));
 
     const main = [];
     if (!peerOnly) {
       main.push(statusCards());
-      if (showCompare) main.push(`<section class="card"><h2>${c.review ? 'Compare' : `${esc(first)}'s self-assessment next to your evaluation`}</h2><div id="compare">${v.self || M.mgr ? compareInner() : '<p class="muted mt-s">Nothing has been submitted yet. Each form appears here once it is submitted.</p>'}</div></section>`);
+      if (showCompare) main.push(`<section class="card"><h2>${c.review ? 'Self-assessment next to the manager\'s ratings' : c.employee ? 'Your ratings next to your manager\'s' : `${esc(first)}'s self-assessment next to your ratings`}</h2><div id="compare">${v.self || M.mgr ? compareInner() : '<p class="muted mt-s">Nothing has been submitted yet. Each form appears here once it is submitted.</p>'}</div></section>`);
+      if (c.review && M.mgr) main.push(`<section class="card"><h2>Measured scorecard</h2><p class="muted small">Filled in by ${esc(mgrLabel)} from the records. This is the appraisal score.</p>${metricsBlock()}</section>`);
       if (c.review) main.push(peersCard(), reviewCard());
-      if (mode) main.push(tabs + scorecard());
-      else if (c.admin && (c.editTemplate || (!v.self && !M.mgr))) main.push(`<section class="card"><h2>KPI list</h2>
-          <p class="muted small">${esc(first)} and ${esc(v.manager_name || 'the manager')} fill in this same list, separately. ${c.editTemplate ? 'It can be edited until the first form is submitted.' : 'It is locked because a form has been submitted.'}</p>
+      if (selfMode) main.push(ratingsForm('self'));
+      if (mode) main.push(scorecard());
+      if (mode && c.manager) main.push(ratingsForm('mgr', [5, 6]));
+      if (!mode && c.admin && (c.editTemplate || !M.mgr)) main.push(`<section class="card"><h2>KPI list</h2>
+          <p class="muted small">${esc(mgrLabel)} fills in the numbers for these from the records. ${esc(first)} does not see or fill in this list. ${c.editTemplate ? 'It can be edited until the evaluation is submitted.' : 'It is locked because the evaluation has been submitted.'}</p>
           <div class="rows mt-s"><div class="row-head tpl"><span>KPI and target</span><span>Weight %</span><span></span></div><div class="rows" id="kpis">${kpiRows()}</div></div>
           ${c.editTemplate ? '<div class="btn-row add-row"><button class="btn btn-outline btn-sm" id="add-kpi">+ Add KPI</button><button class="btn btn-ghost btn-sm" id="save-set">Save these KPIs as a set</button></div>' : ''}
           <div class="total-line"><span>Weights total: <b id="w-total">–</b> <span class="chip" id="w-chip"></span></span></div>
@@ -508,8 +536,13 @@
     const setTxt = (sel, t) => { const el = q(sel); if (el) el.textContent = t; };
 
     function update() {
-      const form = mode ? M[mode] : M.mgr;
-      const r = form ? Calc.score(M.template, form, M.fee) : Calc.score(M.template, {}, M.fee);
+      const r = Calc.score(M.template || { kpis: [], timeliness: [] }, M.mgr || {}, M.fee);
+      const rf0 = selfMode ? M.self : c.manager ? M.mgr : null; // the ratings form on this page, if any
+      if (rf0) {
+        setTxt('#rated-count', String(Rules.RATED.length - Rules.unrated(rf0)));
+        const av = Rules.ratingAvg(rf0); setTxt('#rated-avg', av === null ? '–' : av.toFixed(1));
+        Rules.RATED.forEach((qq) => { const n = Rules.ratingOf(rf0, qq.id); setTxt(`#rl-${qq.id}`, n === null ? 'Not rated yet' : `${n} · ${(Rules.RATING_SCALE.find((x) => x[0] === n) || [0, ''])[1]}`); });
+      }
       r.kpiPct.forEach((p, i) => setTxt(`#kp-${i}`, p === null ? '–' : `${Math.round(p)}%`));
       r.tPcts.forEach((p, i) => setTxt(`#tp-${i}`, p === null ? '–' : `${Math.round(p)}%`));
       setTxt('#w-total', `${r.weightTotal}%`);
@@ -522,22 +555,20 @@
       if (showCompare && q('#compare') && (v.self || M.mgr) && c.manager) q('#compare').innerHTML = compareInner();
       const res = q('#result');
       if (res) {
-        const self = mode === 'self';
         const re = Calc.reevalDate(M.dates.talk_date);
         const parts = [['Output', 'output', r.output], ['Quality', 'quality', r.quality], ['Timeliness', 'timeliness', r.timeliness]];
         res.innerHTML = `
-          <div class="eyebrow">${self ? 'Your self-assessment score' : final ? 'Final appraisal score' : 'Appraisal score'}</div>
+          <div class="eyebrow">${final ? 'Final appraisal score' : 'Appraisal score'}</div>
           <div class="score">${r.score === null ? '–' : r.score.toFixed(1)}<small>%</small></div>
           ${r.score === null ? '<p class="note">Enter at least one Output KPI with a "met" and "out of" to see the score.</p>'
-            : self ? '<p class="note">This is your own view, not the final score. The final score comes from your manager\'s evaluation after the appraisal talk.</p>'
             : `<div class="band">${esc(r.outcome)}</div>
                <div class="fee">${r.successful ? `Fee increase <b>${r.increase.toFixed(1)}%</b>${r.newFee !== null ? ` · new fee <b>${bdt(r.newFee)}</b>` : ''}` : `No fee change.${re ? ` Re-evaluate on <b>${esc(fdate(re))}</b>.` : ''}`}</div>`}
           <hr>
           ${parts.map(([n, k, val]) => `<div class="comp"><div class="comp-top"><span>${n} <span class="muted">· ${val === null ? 'no data' : (r.effectiveWeights[k] || Calc.SETTINGS.weights[k]) + '%'}</span></span><b>${pctTxt(val)}</b></div><div class="bar"><i data-w="${val === null ? 0 : val}"></i></div></div>`).join('')}
-          ${self ? '' : `<div class="scale"><div class="${r.score !== null && r.score < r.passMark ? 'on' : ''}"><span>Below ${r.passMark}%</span><span>Re-evaluate in 3 months</span></div>
+          <div class="scale"><div class="${r.score !== null && r.score < r.passMark ? 'on' : ''}"><span>Below ${r.passMark}%</span><span>Re-evaluate in 3 months</span></div>
             <div class="${r.successful ? 'on' : ''}"><span>${r.passMark}% and above</span><span>Increase = score × 10%</span></div></div>
           <hr>
-          <p class="note">${r.failedConditions.length ? `Not successful because of: ${esc(r.failedConditions.join(', '))}.` : `Pass mark ${r.passMark}%. No more than ${r.maxNoShows} no-shows and no conduct breach.`}${r.partsMissing.length && r.score !== null ? ` No data for ${esc(r.partsMissing.join(' and '))}: weights spread over the other parts.` : ''}</p>`}`;
+          <p class="note">${r.failedConditions.length ? `Not successful because of: ${esc(r.failedConditions.join(', '))}.` : `Pass mark ${r.passMark}%. No more than ${r.maxNoShows} no-shows and no conduct breach.`}${r.partsMissing.length && r.score !== null ? ` No data for ${esc(r.partsMissing.join(' and '))}: weights spread over the other parts.` : ''} The 1 to 5 ratings are not part of this score.</p>`;
         res.querySelectorAll('.bar i').forEach((i) => { i.style.width = i.dataset.w + '%'; });
       }
       return r;
@@ -565,7 +596,7 @@
 
     function onField(e) {
       const p = e.target.dataset.path; if (!p) return;
-      const val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+      const val = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'radio' ? Number(e.target.value) : e.target.value;
       const cur = p.split('.').reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), M);
       if (cur === val || (cur === undefined && val === '')) return; // "change" after "input": nothing new to save
       setPath(M, p, val);
@@ -592,8 +623,6 @@
           <div class="btn-row"><button type="button" class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary">Save set</button></div></form>`);
         dd.querySelector('#ss').addEventListener('submit', (ev) => act(async () => { ev.preventDefault(); await api('POST', '/api/kpi-sets', { name: ev.target.name.value, kpis: M.template.kpis }); dd.close(); toast('KPI set saved'); }));
       }
-      const tab = e.target.closest('[data-tab]');
-      if (tab) { await save(); reload({ tab: tab.dataset.tab }); }
       const back = e.target.closest('[data-back]');
       if (back) act(async () => {
         const which = back.dataset.back;
@@ -624,11 +653,12 @@
     })); });
 
     const on = (sel, fn) => { const el = q(sel); if (el) el.addEventListener('click', () => act(fn)); };
-    on('#print', () => { const pm = mode || 'mgr'; buildPrint(v, M, pm, Calc.score(M.template, M[pm], M.fee)); window.print(); });
+    on('#print', () => { buildPrint(v, M, first); window.print(); });
     on('#submit-self', async () => {
       if (!(await save())) return;
-      const r = Calc.score(M.template, M.self);
-      if (!(await confirmBox('Submit your self-assessment?', `${r.score === null ? 'You have not entered any KPI numbers, so there is no self-assessed score. ' : `Your self-assessed score is ${r.score.toFixed(1)}%. `}You cannot change it after submitting. Your manager will not see it until the reviewer releases it before your appraisal talk.`, 'Submit'))) return;
+      const left = Rules.unrated(M.self);
+      if (left) return toast(`Rate all ${Rules.RATED.length} statements first (${left} left)`);
+      if (!(await confirmBox('Submit your self-assessment?', 'You cannot change it after submitting. Your manager will not see it until the reviewer releases it before your appraisal talk.', 'Submit'))) return;
       await api('POST', `${url}/submit-self`, {}); toast('Self-assessment submitted'); reload();
     });
     on('#submit-mgr', async () => {
@@ -636,6 +666,7 @@
       const r = Calc.score(M.template, M.mgr, M.fee);
       if (r.score === null) return toast('Enter at least one Output KPI first');
       if (!r.weightsOk) return toast(`KPI weights total ${r.weightTotal}%. They must total 100%.`);
+      if (Rules.unrated(M.mgr)) return toast(`Rate all ${Rules.RATED.length} statements first (${Rules.unrated(M.mgr)} left)`);
       if (!(await confirmBox('Submit your evaluation?', `${v.staff_name}: ${r.score.toFixed(1)}%, ${r.outcome}. It locks until ${v.reviewer_name || 'the reviewer'} has spoken with you and released ${first}'s self-assessment. You can then make final changes before the talk.`, 'Submit'))) return;
       await api('POST', `${url}/submit-manager`, {}); toast('Evaluation submitted'); reload();
     });
@@ -661,18 +692,30 @@
     if (document.fonts) document.fonts.ready.then(autosizeAll);
   }
 
-  function buildPrint(v, M, mode, r) {
-    const d = Calc.assemble(M.template, M[mode], M.fee);
-    const self = mode === 'self';
+  // The printed report. With the manager's evaluation in view it is the appraisal report; otherwise the self-assessment.
+  function buildPrint(v, M, first) {
+    const full = !!M.mgr;
     const n = (x) => (x === '' || x == null ? '–' : esc(x));
+    const head = (kind, line) => `<div class="pr-head"><img src="/assets/logo-dark-text.png" alt="ATSR"><span class="conf">Confidential · ${kind}</span></div>
+      <h1 class="pr-title">${esc(v.staff_name)}</h1><div>${line}</div>`;
+    const lab = (x) => (x === null ? '–' : String(x));
+    const ratingRows = Rules.RATED.map((q) => `<tr><td><b>${esc(q.title)}</b>. ${esc(q.text)}</td>${M.self ? `<td>${lab(Rules.ratingOf(M.self, q.id))}</td>` : ''}${full ? `<td>${lab(Rules.ratingOf(M.mgr, q.id))}</td>` : ''}<td>${esc((((full ? M.mgr : M.self).ratings || {})[q.id] || {}).comment)}</td></tr>`).join('');
+    const ratingTable = `<table class="pr-t"><tr><th>Rated 1 to 5 (1 needs a lot of improvement, 3 meets expectations, 5 outstanding)</th>${M.self ? '<th>Self</th>' : ''}${full ? '<th>Manager</th>' : ''}<th>${full ? "Manager's comment" : 'Comment'}</th></tr>${ratingRows}</table>`;
+    const written = (form, who) => Rules.OPEN.map((q) => `<p><b>${esc((who === 'self' ? q.self : q.mgr).replace('{name}', first))}</b><br>${esc((form.open || {})[q.id]) || '–'}</p>`).join('');
+    const foot = (extra) => `<div class="pr-foot">Australian Training and Skills Recognition · Printed ${(() => { const t = new Date(); return `${t.getDate()} ${MONTHS[t.getMonth()]} ${t.getFullYear()}`; })()}${extra}</div>`;
+    const base = `${esc(v.role_title || '')} · ${esc(period(v))}${v.talk_date ? ' · Appraisal talk ' + esc(fdate(v.talk_date)) : ''}`;
+    if (!full) {
+      document.getElementById('print-report').innerHTML = `${head('Self-assessment', `${base} · Self-assessment`)}
+        <div class="pr-h">1. Self-rating</div>${ratingTable}<div class="pr-h">2. In my own words</div>${written(M.self, 'self')}${foot(' · The self-rating is not scored.')}`;
+      return;
+    }
+    const d = Calc.assemble(M.template, M.mgr, M.fee);
+    const r = Calc.compute(d);
     const re = Calc.reevalDate(v.talk_date);
-    document.getElementById('print-report').innerHTML = `
-      <div class="pr-head"><img src="/assets/logo-dark-text.png" alt="ATSR"><span class="conf">Confidential · ${self ? 'Self-assessment' : 'Annual appraisal'}</span></div>
-      <h1 class="pr-title">${esc(v.staff_name)}</h1>
-      <div>${esc(v.role_title || '')} · ${esc(period(v))}${v.talk_date ? ' · Appraisal talk ' + esc(fdate(v.talk_date)) : ''} · ${self ? 'Self-assessment' : v.status === 'final' ? 'Final' : 'Not final'}${!self && v.manager_name ? ' · Evaluated by ' + esc(v.manager_name) : ''}</div>
-      <div class="pr-sum"><div class="main">${self ? 'Self-assessed score' : 'Appraisal score'}<b>${r.score === null ? '–' : r.score.toFixed(1) + '%'}</b>${self ? 'Not the final score' : esc(r.outcome || '') + (r.successful ? ' · increase ' + r.increase.toFixed(1) + '%' : '')}</div>
+    document.getElementById('print-report').innerHTML = `${head('Annual appraisal', `${base} · ${v.status === 'final' ? 'Final' : 'Not final'}${v.manager_name ? ' · Evaluated by ' + esc(v.manager_name) : ''}`)}
+      <div class="pr-sum"><div class="main">Appraisal score<b>${r.score === null ? '–' : r.score.toFixed(1) + '%'}</b>${esc(r.outcome || '') + (r.successful ? ' · increase ' + r.increase.toFixed(1) + '%' : '')}</div>
         <div>Output<b>${pctTxt(r.output)}</b>weight ${r.effectiveWeights.output || 0}%</div><div>Quality<b>${pctTxt(r.quality)}</b>weight ${r.effectiveWeights.quality || 0}%</div><div>Timeliness<b>${pctTxt(r.timeliness)}</b>weight ${r.effectiveWeights.timeliness || 0}%</div></div>
-      ${!self && r.failedConditions.length ? `<p><b>Not successful because of: ${esc(r.failedConditions.join(', '))}.</b></p>` : ''}
+      ${r.failedConditions.length ? `<p><b>Not successful because of: ${esc(r.failedConditions.join(', '))}.</b></p>` : ''}
       <div class="pr-h">1. Output</div>
       <table class="pr-t"><tr><th>KPI and target</th><th>Weight</th><th>Met</th><th>Out of</th><th>%</th><th>Source</th></tr>
         ${d.kpis.map((k, i) => (k.name ? `<tr><td>${esc(k.name)}</td><td>${k.weight !== '' ? esc(k.weight) + '%' : '–'}</td><td>${n(k.met)}</td><td>${n(k.outOf)}</td><td>${r.kpiPct[i] === null ? '–' : Math.round(r.kpiPct[i]) + '%'}</td><td>${esc(k.evidence)}</td></tr>` : '')).join('')}</table>
@@ -681,13 +724,13 @@
       <div class="pr-h">3. Timeliness</div>
       <table class="pr-t"><tr><th>Measure</th><th>On time</th><th>Total</th><th>%</th><th>Source</th></tr>
         ${d.timeliness.map((t, i) => (t.name ? `<tr><td>${esc(t.name)}</td><td>${n(t.onTime)}</td><td>${n(t.total)}</td><td>${r.tPcts[i] === null ? '–' : Math.round(r.tPcts[i]) + '%'}</td><td>${esc(t.source)}</td></tr>` : '')).join('')}</table>
-      ${self ? '' : `<div class="pr-h">4. Pass or fail conditions</div>
-      <p>No-shows: ${n(d.conditions.noShows || 0)} (more than ${r.maxNoShows} fails) · Conduct breach: ${d.conditions.conductBreach ? 'Yes' : 'No'}. ${esc(d.conditions.notes)}</p>`}
-      <div class="pr-h">${self ? '4. Reflection' : '5. Feedback and goals'}</div>
-      <p><b>What went well:</b> ${esc(d.summary.wentWell) || '–'}</p><p><b>${self ? 'Where I want to improve' : 'Development areas'}:</b> ${esc(d.summary.development) || '–'}</p><p><b>Goals:</b> ${esc(d.summary.goals) || '–'}</p>${self && d.summary.other ? `<p><b>Anything else:</b> ${esc(d.summary.other)}</p>` : ''}
-      ${self ? '' : `<div class="pr-h">6. Fee review</div>
-      <p>${r.successful ? `Fee increase <b>${r.increase.toFixed(1)}%</b> (score × 10%). Current fee ${bdt(r.currentFee)} · new fee <b>${bdt(r.newFee)}</b>${d.fee.effective ? ' from ' + esc(fdate(d.fee.effective)) : ''}.` : `No fee change. Re-evaluation in 3 months${re ? ', on ' + esc(fdate(re)) : ''}.`} ${esc(d.fee.ceoNotes)}</p>`}
-      <div class="pr-foot">Australian Training and Skills Recognition · Printed ${(() => { const t = new Date(); return `${t.getDate()} ${MONTHS[t.getMonth()]} ${t.getFullYear()}`; })()} · Score = Output 50%, Quality 30%, Timeliness 20% (parts without data are left out and the rest reweighted). Pass mark ${r.passMark}%. Fee increase = score × 10%, at ATSR's discretion under clause 10.5.</div>`;
+      <div class="pr-h">4. Pass or fail conditions</div>
+      <p>No-shows: ${n(d.conditions.noShows || 0)} (more than ${r.maxNoShows} fails) · Conduct breach: ${d.conditions.conductBreach ? 'Yes' : 'No'}. ${esc(d.conditions.notes)}</p>
+      <div class="pr-h">5. Ratings (not scored)</div>${ratingTable}
+      <div class="pr-h">6. Manager's written feedback</div>${written(M.mgr, 'mgr')}
+      <div class="pr-h">7. Fee review</div>
+      <p>${r.successful ? `Fee increase <b>${r.increase.toFixed(1)}%</b> (score × 10%). Current fee ${bdt(r.currentFee)} · new fee <b>${bdt(r.newFee)}</b>${d.fee.effective ? ' from ' + esc(fdate(d.fee.effective)) : ''}.` : `No fee change. Re-evaluation in 3 months${re ? ', on ' + esc(fdate(re)) : ''}.`} ${esc(d.fee.ceoNotes)}</p>
+      ${foot(` · Score = Output 50%, Quality 30%, Timeliness 20% (parts without data are left out and the rest reweighted). Pass mark ${r.passMark}%. The 1 to 5 ratings are not scored. Fee increase = score × 10%, at ATSR's discretion under clause 10.5.`)}`;
   }
 
   // ---------- team
@@ -764,12 +807,12 @@
     shell('how', `<div class="page-head"><div><div class="eyebrow">Guide</div><h1>How appraisals work</h1><p class="muted">Each person fills in their own part without seeing anyone else's. The parts are only put side by side at review.</p></div></div>
       <div class="card prose"><h2>The steps</h2>
         <ol class="steps">
-          ${step(1, `Self-assessment · opens ${-O.self_open} days before the talk`, 'You fill in the same scorecard your manager uses, with your own numbers, plus a short reflection. Only you can see it. Once you submit, it is locked.')}
-          ${step(2, "Manager's evaluation · same period", 'Your manager scores the same KPI list from the records. They cannot see your self-assessment while they do this, so their scores are their own.')}
+          ${step(1, `Self-assessment · opens ${-O.self_open} days before the talk`, `You rate yourself from 1 to 5 on ${Rules.RATED.length} statements, say why, and answer ${Rules.OPEN.length} short questions in your own words. You do not enter any KPI numbers. Only you can see it. Once you submit, it is locked.`)}
+          ${step(2, "Manager's evaluation · same period", 'Your manager fills in your KPI numbers from the records, which gives the appraisal score, and rates you on the same statements. They cannot see your self-assessment while they do this, so their ratings are their own.')}
           ${step(3, 'Peer feedback · when asked', 'A few written questions. Not scored. Only the reviewer reads it.')}
-          ${step(4, `Review · forms due ${-O.manager_due} days before the talk`, 'The reviewer (the CEO) sees each form once it is submitted, compares the self-assessment with the manager\'s evaluation, and speaks with the manager.')}
+          ${step(4, `Review · forms due ${-O.manager_due} days before the talk`, 'The reviewer (the CEO) sees each form once it is submitted, puts your ratings next to your manager\'s to see where they agree and where they differ, and speaks with the manager.')}
           ${step(5, `Release · by ${-O.review_due} days before the talk`, 'After that conversation the reviewer releases the self-assessment to the manager. This is the first time the manager sees it. The manager can make final changes; the evaluation as first given is kept on record.')}
-          ${step(6, 'Appraisal talk and final', 'After the talk the appraisal is finalised. The manager\'s evaluation is the final score. You can then see your final scorecard.')}
+          ${step(6, 'Appraisal talk and final', 'After the talk the appraisal is finalised. The measured scorecard is the final score. You can then see it, and your manager\'s ratings next to yours.')}
         </ol>
         <p class="muted small">The dates are set per appraisal and can be changed by an owner or admin. "Waiting on you" on the Appraisals page shows what is due from you and when.</p></div>
       <div class="how">
@@ -782,7 +825,7 @@
           <tr><td>${S.passMark}% and above</td><td>Successful</td><td>Increase = score × 10%, rounded to one decimal (87.6% gives 8.8%)</td></tr>
           <tr><td>Below ${S.passMark}%</td><td>Re-evaluate in 3 months</td><td>No change until the re-evaluation</td></tr></table>
         <h2 class="mt">Rules</h2>
-        <ul><li>The final score is the manager's evaluation. The self-assessment and peer feedback inform the review and the talk; they do not change the number by themselves.</li>
+        <ul><li>The final score comes from the measured scorecard only. The 1 to 5 ratings (yours and your manager's) and peer feedback are not scored; they inform the review and the talk.</li>
           <li>Output is required. If Quality or Timeliness has no data for the year, it is left out and the other weights are spread over what remains.</li>
           <li>Pass or fail conditions, not scored: a conduct breach, or more than ${S.maxNoShows} no-shows (away in core hours with no notice and no approved leave), means the appraisal is not successful.</li>
           <li>Leave taken within entitlement never counts against anyone.</li>

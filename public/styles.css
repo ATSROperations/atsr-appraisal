@@ -378,3 +378,32 @@ ol.steps p { margin: 2px 0 0; }
   .qa { margin-left: 0; }
 }
 @media print { .stagebar, .banner { display: none !important; } }
+
+/* ---------- v3.1: 1 to 5 ratings */
+.scale-key { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 10px 14px; border-radius: var(--radius-inner); background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; color: var(--muted); margin: 4px 0 14px; }
+.scale-key b { color: var(--text); }
+.rate-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
+.rate-q { border: 1px solid var(--border); border-radius: var(--radius-inner); background: var(--surface-2); padding: 14px; }
+.rate-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.rate-pick { display: flex; gap: 6px; flex: none; }
+.rate-pick label { position: relative; cursor: pointer; }
+.rate-pick input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.rate-pick span { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; border: 1.5px solid var(--field-border); background: var(--field); font-weight: 700; font-variant-numeric: tabular-nums; }
+.rate-pick input:checked + span { background: var(--atsr-teal); color: var(--atsr-lime); border-color: var(--atsr-teal); }
+:root[data-theme="dark"] .rate-pick input:checked + span { background: var(--atsr-lime); color: var(--atsr-teal); border-color: var(--atsr-lime); }
+.rate-pick input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+.rate-pick input:disabled + span { opacity: .6; cursor: default; }
+.rate-pick input:disabled:checked + span { opacity: 1; }
+.rate-label { margin: 6px 0 8px; text-align: right; }
+.metric-sum { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; gap: 10px; margin-top: 14px; }
+.metric-sum > div { border: 1px solid var(--border); border-radius: var(--radius-inner); padding: 12px 14px; background: var(--surface-2); font-size: 13px; color: var(--muted); }
+.metric-sum > div.main { background: var(--atsr-teal); color: rgba(235, 255, 246, .8); border-color: var(--atsr-teal); }
+.metric-sum b { display: block; font-size: 24px; font-weight: 800; color: var(--heading); line-height: 1.2; }
+.metric-sum .main b { color: var(--atsr-cream); }
+.metric-sum .was { display: block; font-size: 12px; }
+@media (max-width: 760px) {
+  .rate-head { flex-direction: column; gap: 10px; }
+  .rate-pick { width: 100%; justify-content: space-between; }
+  .rate-label { text-align: left; }
+  .metric-sum { grid-template-columns: 1fr 1fr; }
+}

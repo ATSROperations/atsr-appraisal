@@ -1,20 +1,23 @@
 {
   "name": "atsr-appraisal",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "ATSR annual appraisal scorecard (internal)",
   "private": true,
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "create-user": "node scripts/create-user.js",
-    "test": "node scripts/test-calc.js && node scripts/test-flow.js"
+    "test": "node scripts/test-calc.js && node scripts/test-flow.js",
+    "test:cloudflare": "node scripts/test-cloudflare.js"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "bcryptjs": "2.4.3",
-    "better-sqlite3": "11.7.0",
     "express": "4.21.2"
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "11.7.0"
   }
 }

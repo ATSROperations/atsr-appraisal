@@ -1,0 +1,21 @@
+// Cloudflare version of the app (Workers + D1). The Hetzner version is server.js; both share public/.
+// Deploy: Cloudflare > Workers & Pages > Create > Import a repository > atsr-appraisal. See README.md, "Cloudflare".
+{
+  "name": "atsr-appraisal",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-06-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // The first deploy creates this database and connects it. Later deploys keep using it.
+  "d1_databases": [{ "binding": "DB", "database_name": "atsr-appraisal" }],
+  "vars": {
+    "OWNER_EMAIL": "operations@atsrpl.com.au",
+    "OWNER_NAME": "Rikuo Koizumi",
+    "TIME_ZONE": "Asia/Dhaka"
+  },
+  "observability": { "enabled": true }
+}

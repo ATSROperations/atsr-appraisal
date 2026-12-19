@@ -1,20 +1,23 @@
 # ATSR Appraisal
 
-Internal web app for annual appraisals. Version 3.0, December 2026.
+Internal web app for annual appraisals. Version 3.1, December 2026.
 
 Each person fills in their own part without seeing anyone else's. The parts are only put side by side at review.
 
 | Who | What they do | What they can see |
 |---|---|---|
-| Employee | Self-assessment: the same scorecard the manager uses, plus a short reflection | Only their own self-assessment. After the appraisal is final, their final scorecard. |
-| Manager | Evaluation of their direct report | Only the evaluation they are giving. The self-assessment appears after the reviewer releases it. |
+| Employee | Self-assessment: rates themselves 1 to 5 on 10 statements with a comment on each, plus 5 written questions. Enters no KPI numbers. | Only their own self-assessment. After the appraisal is final, the final scorecard and their manager's ratings next to their own. |
+| Manager | The measured scorecard (KPI numbers from the records), plus the same 10 statements and 5 questions about the employee | Only the evaluation they are giving. The self-assessment appears after the reviewer releases it. |
 | Peer (optional) | A few written questions, not scored | Only their own answers |
-| Reviewer (owner or admin, the CEO) | Compares self-assessment and evaluation, speaks with the manager, then releases | Each form once it is submitted (never drafts), peer feedback, private reviewer notes |
+| Reviewer (owner or admin, the CEO) | Compares the employee's ratings with the manager's, speaks with the manager, then releases | Each form once it is submitted (never drafts), peer feedback, private reviewer notes |
 
 Stages: **Collecting** (forms being filled in) → **In review** (manager's evaluation submitted) → **Ready for talk** (reviewer has released the
 self-assessment to the manager) → **Final** (after the appraisal talk).
 
-- The manager's evaluation is the final score. After release the manager can make final changes; the evaluation as first given
+- The final score comes from the measured scorecard only. The 1 to 5 ratings are not scored: they show where the employee and the
+  manager agree and where they differ (2 or more points apart is flagged). The statements, the scale and the written questions are in
+  `public/rules.js` (`RATED`, `RATING_SCALE`, `OPEN`).
+- After release the manager can make final changes; the evaluation as first given
   (blind) is kept and shown to the reviewer next to any change.
 - If the reviewer is also the manager (the CEO appraising a direct report), they stay blind until they have submitted their own evaluation.
   An owner or admin who is the manager but not the reviewer never gets review power on that appraisal.
@@ -32,6 +35,11 @@ self-assessment to the manager) → **Final** (after the appraisal talk).
 
 ## What changed
 
+**3.1, December 2026**
+- The self-assessment is now 1 to 5 ratings and written answers. Employees no longer enter KPI numbers; only the manager does.
+- The manager answers the same statements and questions about the employee, and the two are shown side by side.
+- Added a Cloudflare version (Workers + D1) next to the Hetzner one.
+
 **3.0, December 2026** (CEO feedback)
 - Employees sign in and do a self-assessment. Managers evaluate without seeing it.
 - New review step: the reviewer compares both, then releases the self-assessment to the manager before the talk.
@@ -45,6 +53,40 @@ self-assessment to the manager) → **Final** (after the appraisal talk).
 **Upgrading from 2.0:** copy the new files over the old ones and restart (see "Updating later"). The database upgrades itself on first start
 and keeps a copy of the old one next to it as `appraisal.db.before-v3`. Existing appraisals keep their scores: the person who created each
 one becomes its manager and the owner becomes its reviewer. Existing "Manager" sign-ins become "Team member".
+
+## Two ways to host it
+
+The same app runs in two places. Use one for real data, not both: each has its own database.
+
+- **Cloudflare** (Workers + D1): deploys straight from this GitHub repo, no server access needed. Files: `worker/index.js`, `wrangler.jsonc`.
+- **Hetzner** (Node.js + SQLite behind Nginx): `server.js`, `deploy/`. Steps further down.
+
+## Cloudflare (about 10 minutes)
+
+1. Cloudflare dashboard > **Workers & Pages** > **Create** > **Import a repository** > choose `atsr-appraisal`.
+   If the repo is not listed, click the link to configure the Cloudflare GitHub app and give it access to this repo.
+2. Leave the build command empty. Deploy command: `npx wrangler deploy`. Click **Deploy**.
+   The first deploy creates the D1 database `atsr-appraisal` and connects it.
+3. Open the Worker > **Settings** > **Variables and Secrets** > **Add**, type **Secret**:
+   - `OWNER_INITIAL_PASSWORD`: a password of your choice (10+ characters). It works once, to create the owner account.
+   - `AUTH_PEPPER` (optional but recommended): a long random text. Set it now and never change it.
+4. Open the address shown on the Worker (ends in `.workers.dev`). Sign in with `operations@atsrpl.com.au` and the
+   initial password. You are asked to set your own password; the initial one stops working.
+5. Custom address (optional): Worker > **Settings** > **Domains & Routes** > **Add** > Custom domain. This needs the
+   domain's DNS to be on Cloudflare. Otherwise use the `.workers.dev` address.
+
+Updating: change the files in GitHub. Cloudflare redeploys by itself. The data is not touched.
+
+If the first deploy stops at the database step: Cloudflare > **Storage & Databases** > **D1** > **Create**, name it
+`atsr-appraisal`, copy its ID, add `"database_id": "<the ID>"` next to `"database_name"` in `wrangler.jsonc`, and commit.
+
+Lost owner password: D1 > `atsr-appraisal` > Console, run `UPDATE users SET pass_hash = 'reset' WHERE access = 'owner';`
+then sign in with `OWNER_INITIAL_PASSWORD` again.
+
+Sign-in details: passwords are hashed with PBKDF2 (50,000 rounds, per-user salt, plus `AUTH_PEPPER`). Ten failed sign-ins
+from one address lock it out for 15 minutes. Backups: D1 keeps 30 days of point-in-time recovery (Time Travel).
+
+## Hetzner
 
 Same setup as the QA audit app: Node.js behind Nginx with a SQLite database, on ATSR's Hetzner server.
 
@@ -107,7 +149,7 @@ cd /opt/atsr-appraisal && sudo npm ci --omit=dev && sudo systemctl restart atsr-
 3. **Team:** add each person being appraised, link their sign-in account, and choose their manager.
 4. **Appraisals → New appraisal:** pick the person, manager and reviewer, the appraisal talk date (the other dates fill in
    themselves), a starting KPI list, and any peers.
-5. Check the KPI list. The employee and the manager fill in the same list, and it locks when the first form is submitted.
+5. Check the KPI list. Only the manager fills it in, and it locks when the manager submits.
 6. Each person signs in and sees what is due under "Waiting on you".
 7. When the manager's evaluation is in, the reviewer opens the appraisal, compares, speaks with the manager, and presses Release.
 8. After the appraisal talk, the manager or the reviewer presses Finalise. The employee can then see the final scorecard.
@@ -120,11 +162,13 @@ On the server: `sudo -u atsr-appraisal env DB_PATH=/opt/atsr-appraisal/data/appr
 ## Checks
 
 `npm test` runs the scoring against the worked cases from the Excel scorecard, then walks a full appraisal through a
-throwaway server and database to prove who can see what at each stage (`scripts/test-flow.js`).
+throwaway server and database to prove who can see what at each stage (`scripts/flow-checks.js`).
+`npm run test:cloudflare` runs the same checks against the Cloudflare version in Cloudflare's local runtime.
 
 ## Files
 
-- `server.js` API and sign-in
+- `server.js` API and sign-in (Hetzner)
+- `worker/index.js`, `wrangler.jsonc` API and sign-in (Cloudflare)
 - `public/rules.js` who can see and do what at each stage, shared by browser and server
 - `scripts/db.js` database setup; seeds the "Accounts and verification (suggested)" KPI set
 - `public/` the app (plain HTML, CSS and JavaScript; no build step)

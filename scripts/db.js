@@ -77,7 +77,9 @@ function migrateToV3(db) {
       if (d.v === 2) {
         (d.kpis || []).forEach((k) => { const id = Calc.uid(); template.kpis.push({ id, name: k.name || '', weight: k.weight ?? '' }); mgr.kpis[id] = { met: k.met ?? '', outOf: k.outOf ?? '', evidence: k.evidence || '' }; });
         (d.timeliness || []).forEach((t) => { const id = Calc.uid(); template.timeliness.push({ id, name: t.name || '' }); mgr.timeliness[id] = { onTime: t.onTime ?? '', total: t.total ?? '', source: t.source || '' }; });
-        Object.assign(mgr.quality, d.quality || {}); Object.assign(mgr.conditions, d.conditions || {}); Object.assign(mgr.summary, d.summary || {});
+        Object.assign(mgr.quality, d.quality || {}); Object.assign(mgr.conditions, d.conditions || {});
+        const sm = d.summary || {};
+        mgr.open = { achievements: sm.wentWell || '', improve: sm.development || '', goals: sm.goals || '' };
       } else Object.assign(template, Calc.blankTemplate());
       const final = a.status === 'final';
       ins.run(Object.assign({

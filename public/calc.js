@@ -1,6 +1,6 @@
 /* ATSR appraisal scoring, v2 (agreed with the CEO, Nov 2026). Shared by the browser and the server.
-   Since app v3 the same scorecard is filled in twice, by the employee (self-assessment) and by the manager.
-   Both use one KPI list (the template), so the two can be compared like for like. See assemble() below.
+   Since app v3.1 only the manager fills in these numbers. The employee's self-assessment is a set of 1 to 5
+   ratings and written answers (see rules.js), which the manager also answers. Those ratings are not scored.
    Three measured parts, each a % of target met:
      Output 50%      role KPIs: met / out of, weighted
      Quality 30%     QA audit checks passed / checks assigned to them
@@ -111,20 +111,20 @@
     };
   }
 
-  // ---------- app v3: one template, two forms (self and manager)
+  // ---------- app v3: the KPI list (template) and the forms
   const uid = () => Math.random().toString(36).slice(2, 9);
-  // The KPI list and timeliness measures both forms are filled in against.
+  // The KPI list and timeliness measures the manager fills in.
   function blankTemplate(kpis) {
     const rows = (kpis || []).filter((k) => k && k.name).map((k) => ({ id: uid(), name: String(k.name), weight: k.weight ?? '' }));
     while (rows.length < 3) rows.push({ id: uid(), name: '', weight: '' });
     return { kpis: rows, timeliness: TIMELINESS.map((name) => ({ id: uid(), name })) };
   }
-  // kind: 'self' (employee) or 'mgr' (manager). Numbers are stored by template row id.
+  // kind: 'self' (employee) or 'mgr' (manager). Both answer the same rated statements and written questions
+  // (listed in rules.js). Only the manager's form holds the measured numbers, stored by template row id.
   function blankForm(kind) {
-    const f = { kpis: {}, quality: { audits: '', passed: '', assigned: '', notes: '' }, timeliness: {},
-      summary: { wentWell: '', development: '', goals: '' } };
-    if (kind === 'mgr') f.conditions = { noShows: '', conductBreach: false, notes: '' };
-    else f.summary.other = '';
+    const f = { ratings: {}, open: {} };
+    if (kind === 'mgr') Object.assign(f, { kpis: {}, quality: { audits: '', passed: '', assigned: '', notes: '' }, timeliness: {},
+      conditions: { noShows: '', conductBreach: false, notes: '' } });
     return f;
   }
   // Template + one form (+ fee) -> the v2 scorecard shape compute() understands.
@@ -137,7 +137,6 @@
       quality: Object.assign({ audits: '', passed: '', assigned: '', notes: '' }, form.quality || {}),
       timeliness: (template.timeliness || []).map((t) => Object.assign({ name: t.name, onTime: '', total: '', source: '' }, (form.timeliness || {})[t.id] || {})),
       conditions: Object.assign({ noShows: '', conductBreach: false, notes: '' }, form.conditions || {}),
-      summary: Object.assign({ wentWell: '', development: '', goals: '' }, form.summary || {}),
       fee: Object.assign({ current: '', effective: '', ceoNotes: '' }, fee || {}),
     };
   }
