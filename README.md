@@ -201,6 +201,7 @@ throwaway server and database to prove who can see what at each stage (`scripts/
 - `scripts/db.js` database setup; seeds the "Accounts and verification (suggested)" KPI set
 - `public/` the app (plain HTML, CSS and JavaScript; no build step)
 - `public/calc.js` the scoring, shared by browser and server
+  
 - `deploy/` systemd service, Nginx config, backup script
 
 Fonts: Host Grotesk (SIL Open Font License, `public/assets/fonts/OFL.txt`). The accent
